@@ -13,7 +13,7 @@
     <div class="modal-card">
       <div class="modal-badge">🔐 AES-256-GCM 端到端加密</div>
       <h1>私密房间验证</h1>
-      <p class="modal-sub">公开网页不含任何密钥或聊天数据。首次在这台设备登录请粘贴私密配对码并输入密码，之后本设备自动记住配对码。</p>
+      <p class="modal-sub">请输入昵称和房间密码进入。所有聊天内容在本地经 AES-256-GCM 端到端加密传输。</p>
 
       <div class="field">
         <label for="nicknameInput">你的昵称</label>
@@ -25,16 +25,8 @@
         <input id="passcodeInput" type="password" inputmode="numeric" autocomplete="current-password" placeholder="输入房间密码" />
       </div>
 
-      <div class="field" id="pairingField">
-        <label for="pairingInput">
-          首次配对码
-          <span id="savedPairTag" class="saved-tag" hidden>已记住（换配对码可重填）</span>
-        </label>
-        <input id="pairingInput" type="password" autocomplete="off" placeholder="粘贴 TR1. 开头的配对码（仅首次需要）" />
-      </div>
-
       <div id="authError" class="auth-error" hidden></div>
-      <button id="joinBtn" class="primary-btn" type="button">解密并进入</button>
+      <button id="joinBtn" class="primary-btn" type="button">进入</button>
     </div>
   </div>
 
