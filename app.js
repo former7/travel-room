@@ -1,16 +1,12 @@
 (() => {
-  const SESSION_KEY = 'tr_gh_session_v1';
-  const PAIRING_STORAGE_KEY = 'tr_gh_pairing_code_v1';
+  const SESSION_KEY = 'tr_gh_session_v2';
   const DEVICE_ID_KEY = 'tr_gh_device_id_v1';
-  const PBKDF2_ITERS = 150_000;
   const POLL_MS = 2000;
 
   const authModal = document.getElementById('authModal');
   const appShell = document.getElementById('appShell');
   const nicknameInput = document.getElementById('nicknameInput');
   const passcodeInput = document.getElementById('passcodeInput');
-  const pairingInput = document.getElementById('pairingInput');
-  const savedPairTag = document.getElementById('savedPairTag');
   const authError = document.getElementById('authError');
   const joinBtn = document.getElementById('joinBtn');
 
@@ -109,31 +105,29 @@
     return new TextDecoder().decode(base64ToBytes(b64));
   }
 
-  async function decryptPairingCode(pairingCode, pin) {
-    const parts = pairingCode.trim().split('.');
-    if (parts.length !== 4 || parts[0] !== 'TR1') {
-      throw new Error('配对码格式不正确（应以 TR1. 开头）');
-    }
-    const [, saltHex, ivB64, ctB64] = parts;
+  async function unlockVaultWithPin(pin) {
+    const vResp = await fetch(`./vault.enc?t=${Date.now()}`, { cache: 'no-store' });
+    if (!vResp.ok) throw new Error('无法加载加密配置，请刷新重试');
+    const env = await vResp.json();
     const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
     const bits = await crypto.subtle.deriveBits(
-      { name: 'PBKDF2', salt: hexToBytes(saltHex), iterations: PBKDF2_ITERS, hash: 'SHA-256' },
+      { name: 'PBKDF2', salt: hexToBytes(env.salt), iterations: env.iters || 600000, hash: 'SHA-256' },
       baseKey,
       256
     );
     const pinKey = await crypto.subtle.importKey('raw', bits, { name: 'AES-GCM' }, false, ['decrypt']);
     try {
       const plainBuf = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: base64ToBytes(ivB64) },
+        { name: 'AES-GCM', iv: base64ToBytes(env.iv) },
         pinKey,
-        base64ToBytes(ctB64)
+        base64ToBytes(env.ct)
       );
       const obj = JSON.parse(new TextDecoder().decode(plainBuf));
       if (!obj.r || !obj.t || !obj.k) throw new Error('bad');
       const aesKey = await crypto.subtle.importKey('raw', base64ToBytes(obj.k), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
       return { repo: obj.r, token: obj.t, keyB64: obj.k, aesKey };
     } catch {
-      throw new Error('密码或配对码错误，无法解密');
+      throw new Error('房间密码不正确');
     }
   }
 
@@ -419,13 +413,12 @@
     pollTimer = setInterval(() => pollState(false), POLL_MS);
   }
 
-  async function enterRoom(sender, pairingCode, pin) {
+  async function enterRoom(sender, pin) {
     authError.hidden = true;
     joinBtn.disabled = true;
-    joinBtn.textContent = '正在解密并验证…';
+    joinBtn.textContent = '验证中…';
     try {
-      const unlocked = await decryptPairingCode(pairingCode, pin);
-      // Verify repo access
+      const unlocked = await unlockVaultWithPin(pin);
       const resp = await fetch(`https://api.github.com/repos/${unlocked.repo}/contents/state.enc`, {
         headers: {
           Authorization: `Bearer ${unlocked.token}`,
@@ -440,13 +433,12 @@
       const myId = getDeviceId();
       const known = (plain.devices || []).some((d) => d.id === myId);
       if (plain.roomLocked && !known) {
-        throw new Error('房间已被主人锁定，禁止第 3 台陌生设备进入！');
+        throw new Error('房间已被锁定，禁止第 3 台陌生设备进入！');
       }
 
       vault = { ...unlocked, sender };
       try {
-        localStorage.setItem(PAIRING_STORAGE_KEY, pairingCode.trim());
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify({ sender, pin }));
+        localStorage.setItem(SESSION_KEY, JSON.stringify({ sender, pin }));
       } catch {
         // ignore
       }
@@ -467,7 +459,7 @@
       authError.hidden = false;
     } finally {
       joinBtn.disabled = false;
-      joinBtn.textContent = '解密并进入';
+      joinBtn.textContent = '进入';
     }
   }
 
@@ -518,17 +510,13 @@
   joinBtn.addEventListener('click', () => {
     const sender = nicknameInput.value.trim();
     const pin = passcodeInput.value.trim();
-    const savedPair = localStorage.getItem(PAIRING_STORAGE_KEY) || '';
-    const pair = pairingInput.value.trim() || savedPair;
     if (!sender) { authError.textContent = '请输入你的昵称'; authError.hidden = false; nicknameInput.focus(); return; }
     if (!pin) { authError.textContent = '请输入房间密码'; authError.hidden = false; passcodeInput.focus(); return; }
-    if (!pair) { authError.textContent = '首次登录请粘贴私密配对码'; authError.hidden = false; pairingInput.focus(); return; }
-    enterRoom(sender, pair, pin);
+    enterRoom(sender, pin);
   });
 
   nicknameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') passcodeInput.focus(); });
   passcodeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') joinBtn.click(); });
-  pairingInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') joinBtn.click(); });
 
   askAiToggle.addEventListener('change', () => {
     toolbarHint.textContent = askAiToggle.checked ? '端到端加密 · 每条消息自动触发 agy' : '端到端加密 · 仅发给同伴看，不召唤 AI';
@@ -557,9 +545,9 @@
     const cleanUrl = window.location.origin + window.location.pathname;
     try {
       await navigator.clipboard.writeText(cleanUrl);
-      showToast('已复制纯网址（不含密码与配对码）');
+      showToast('已复制网址（不含密码）');
     } catch {
-      window.prompt('复制网址（配对码和密码请另外发送）：', cleanUrl);
+      window.prompt('复制网址（密码请另外发送）：', cleanUrl);
     }
   });
 
@@ -576,23 +564,18 @@
     clearInterval(pollTimer);
     vault = null;
     stateEtag = null;
-    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
     appShell.hidden = true;
     authModal.hidden = false;
     document.title = 'Private Room';
   });
 
-  // Boot: show saved pairing tag if present, auto-resume session within tab
+  // Boot: auto-resume saved login on this device
   try {
-    const savedPair = localStorage.getItem(PAIRING_STORAGE_KEY);
-    if (savedPair) {
-      savedPairTag.hidden = false;
-      pairingInput.placeholder = '已记住本设备配对码，留空即可（换码时再粘贴）';
-    }
-    const ss = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
-    if (ss && ss.sender && ss.pin && savedPair) {
-      nicknameInput.value = ss.sender;
-      enterRoom(ss.sender, savedPair, ss.pin);
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (saved && saved.sender && saved.pin) {
+      nicknameInput.value = saved.sender;
+      enterRoom(saved.sender, saved.pin);
     }
   } catch {
     // ignore
