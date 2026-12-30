@@ -105,10 +105,29 @@
     return new TextDecoder().decode(base64ToBytes(b64));
   }
 
+  async function fetchWithTimeout(url, opts = {}, ms = 12000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      return await fetch(url, { ...opts, signal: ctrl.signal });
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw new Error('请求超时，请检查网络连接后重试');
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function unlockVaultWithPin(pin) {
-    const vResp = await fetch(`./vault.enc?t=${Date.now()}`, { cache: 'no-store' });
-    if (!vResp.ok) throw new Error('无法加载加密配置，请刷新重试');
+    if (!window.crypto || !window.crypto.subtle) {
+      throw new Error('当前浏览器不支持 Web Crypto 加密，请使用系统自带 Safari/Chrome 打开');
+    }
+    joinBtn.textContent = '正在加载加密配置…';
+    const vResp = await fetchWithTimeout(`./vault.enc?t=${Date.now()}`, { cache: 'no-store' }, 10000);
+    if (!vResp.ok) throw new Error(`无法加载加密配置 (${vResp.status})，请刷新重试`);
     const env = await vResp.json();
+    joinBtn.textContent = '正在验证密码…';
+    await new Promise((r) => setTimeout(r, 20));
     const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
     const bits = await crypto.subtle.deriveBits(
       { name: 'PBKDF2', salt: hexToBytes(env.salt), iterations: env.iters || 600000, hash: 'SHA-256' },
@@ -419,13 +438,18 @@
     joinBtn.textContent = '验证中…';
     try {
       const unlocked = await unlockVaultWithPin(pin);
-      const resp = await fetch(`https://api.github.com/repos/${unlocked.repo}/contents/state.enc`, {
-        headers: {
-          Authorization: `Bearer ${unlocked.token}`,
-          Accept: 'application/vnd.github+json',
+      joinBtn.textContent = '正在连接加密房间…';
+      const resp = await fetchWithTimeout(
+        `https://api.github.com/repos/${unlocked.repo}/contents/state.enc`,
+        {
+          headers: {
+            Authorization: `Bearer ${unlocked.token}`,
+            Accept: 'application/vnd.github+json',
+          },
+          cache: 'no-store',
         },
-        cache: 'no-store',
-      });
+        15000
+      );
       if (!resp.ok) throw new Error(`无法连接私有中转库 (${resp.status})`);
       const data = await resp.json();
       const plain = await decryptObj(unlocked.aesKey, JSON.parse(base64ToUtf8(data.content || '')));
