@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <title>Private Room</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- Stealth Encrypted Gate (Zero secrets in static site) -->
+  <div id="authModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-badge">🔐 AES-256-GCM 端到端加密</div>
+      <h1>私密房间验证</h1>
+      <p class="modal-sub">公开网页不含任何密钥或聊天数据。首次在这台设备登录请粘贴私密配对码并输入密码，之后本设备自动记住配对码。</p>
+
+      <div class="field">
+        <label for="nicknameInput">你的昵称</label>
+        <input id="nicknameInput" type="text" maxlength="16" placeholder="输入昵称，例如：小明 / 小红" />
+      </div>
+
+      <div class="field">
+        <label for="passcodeInput">房间密码</label>
+        <input id="passcodeInput" type="password" inputmode="numeric" autocomplete="current-password" placeholder="输入房间密码" />
+      </div>
+
+      <div class="field" id="pairingField">
+        <label for="pairingInput">
+          首次配对码
+          <span id="savedPairTag" class="saved-tag" hidden>已记住（换配对码可重填）</span>
+        </label>
+        <input id="pairingInput" type="password" autocomplete="off" placeholder="粘贴 TR1. 开头的配对码（仅首次需要）" />
+      </div>
+
+      <div id="authError" class="auth-error" hidden></div>
+      <button id="joinBtn" class="primary-btn" type="button">解密并进入</button>
+    </div>
+  </div>
+
+  <!-- Main Chat App -->
+  <div id="appShell" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-title">
+          <span class="brand-icon">🧭</span>
+          <div>
+            <div class="title-row">
+              <strong>我们的旅行规划室</strong>
+              <span id="statusPill" class="status-pill connecting">同步中…</span>
+            </div>
+            <div class="sub-row">
+              <span id="identityBadge">昵称：-</span>
+              <span>·</span>
+              <span id="encBadge">🔐 E2EE</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="lockBtn" class="ghost-btn" type="button" title="锁定后禁止任何第 3 台新设备">🔓 允许新设备</button>
+        <button id="devicesBtn" class="ghost-btn" type="button">📱 设备(1)</button>
+        <button id="shareBtn" class="ghost-btn" type="button" title="仅复制纯网址">🔗 复制网址</button>
+        <button id="resetBtn" class="ghost-btn danger" type="button">✨ 新行程</button>
+        <button id="logoutBtn" class="ghost-btn" type="button">退出</button>
+      </div>
+    </header>
+
+    <div id="deviceDrawer" class="device-drawer" hidden>
+      <div class="device-drawer-head">
+        <strong>已授权设备管理（本机 Mac 强校验）</strong>
+        <button id="closeDrawerBtn" type="button" class="ghost-btn">收起</button>
+      </div>
+      <p class="device-drawer-tip">两人手机都登录后点顶部 <strong>「锁定新设备」</strong>，锁定后陌生设备就算有配对码和密码也无法调用本机 agy。</p>
+      <div id="deviceList" class="device-list"></div>
+    </div>
+
+    <main id="chatContainer" class="chat-container">
+      <div id="emptyState" class="empty-state">
+        <div class="empty-hero">🏔️ 🚄 🏨</div>
+        <h2>嗨，今天想去哪儿玩？</h2>
+        <p>所有消息在手机本地经 <strong>AES-256-GCM 加密</strong>后通过私有仓库同步，自动召唤家里电脑上的 <code>agy</code> 查实时 12306 高铁、途牛酒店/机票/门票与飞猪攻略。</p>
+        <div class="starter-grid">
+          <button type="button" class="starter-chip">帮我们规划元旦 1 月 1 日到 3 日成都出发九寨沟+黄龙高铁 3 日游，查实时车次和沟口酒店</button>
+          <button type="button" class="starter-chip">对比元旦去峨眉山+乐山 vs 去西昌晒太阳，查查往返高铁/机票和预算</button>
+          <button type="button" class="starter-chip">按我们俩人均 1500 元预算，整理一份带时间表的 3 天行程清单</button>
+          <button type="button" class="starter-chip">查 1 月 1 日成都飞三亚或西双版纳的直飞特价机票</button>
+        </div>
+      </div>
+
+      <div id="messageList" class="message-list"></div>
+
+      <div id="typingCard" class="typing-card" hidden>
+        <div class="typing-dots"><span></span><span></span><span></span></div>
+        <div class="typing-text">
+          <strong>AI 旅行助手正在查实时数据与规划中…</strong>
+          <span id="typingTimer">已用时 0s（查 12306/途牛/飞猪一般需 10–35 秒）</span>
+        </div>
+      </div>
+    </main>
+
+    <footer class="composer-wrap">
+      <form id="composerForm" class="composer-form">
+        <div class="composer-toolbar">
+          <label class="toggle-chip">
+            <input id="askAiToggle" type="checkbox" checked />
+            <span>自动召唤 AI 回复</span>
+          </label>
+          <span class="toolbar-hint" id="toolbarHint">端到端加密 · 每条消息自动触发 agy</span>
+        </div>
+        <div class="composer-row">
+          <textarea
+            id="messageInput"
+            rows="1"
+            maxlength="4000"
+            placeholder="说说你的想法，比如：我想住带温泉的酒店，不要太早起床…"
+          ></textarea>
+          <button id="sendBtn" class="send-btn" type="submit">发送</button>
+        </div>
+      </form>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="./app.js"></script>
+</body>
+</html>
